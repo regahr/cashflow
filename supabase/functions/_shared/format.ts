@@ -139,21 +139,26 @@ function baseOf(date: string): number {
   return BASE_BUDGETS[dayIndex(date)];
 }
 
-/** The 20:00 reminder, a reply in the day thread. It mentions each person, because a thread notifies only its followers. */
+/** The 20:00 reminder, a reply in the day thread. Line 2 mentions each person, because a thread notifies only its followers. */
 export function reminderInThread(userIds: string[]): string {
-  return [...userIds.map((id) => `<@${id}>`), "Nothing logged today. Reply here with the amount."].join(" ");
+  const text = "Nothing logged today. Reply here with the amount.";
+  return userIds.length ? `${text}\n${userIds.map((id) => `<@${id}>`).join(" ")}` : text;
 }
 
 /**
  * The question about lines with an amount below 1.000 and no "rb" / "k". Goes under the sender's own message.
+ * Two lines for each unclear line. The mention is only on the first line. The note is cut at 30 characters,
+ * so that each line is 60 characters or less as Slack shows it ("@Diani").
  * The other lines of the message are logged; these are not.
  */
 export function didYouMeanText(userId: string, unclear: { amount: number; note: string }[]): string {
-  const said = (u: { amount: number; note: string }) => [String(u.amount), u.note].filter(Boolean).join(" ");
-  const asks = unclear.map((u) => `Did you mean ${rupiah(u.amount * 1000)}? I did not log "${said(u)}".`);
-  asks[0] = `<@${userId}> ${asks[0]}`;
-  const fixes = unclear.map((u) => `"${u.amount}rb"`).join(", ");
-  return [...asks, `To fix it, edit your message and write ${fixes}.`].join("\n");
+  const lines: string[] = [];
+  for (const u of unclear) {
+    const said = [String(u.amount), u.note.slice(0, 30).trimEnd()].filter(Boolean).join(" ");
+    lines.push(`I did not log "${said}".`, `Did you mean ${rupiah(u.amount * 1000)}? Edit your message to "${u.amount}rb".`);
+  }
+  lines[0] = `<@${userId}> ${lines[0]}`;
+  return lines.join("\n");
 }
 
 export function weekCloseText(w: WeekResult): string {

@@ -9,12 +9,12 @@ const s = status(computeLedger([{ date: MON, amount: 80_000, bill: false }], MON
 const ledger = computeLedger([{ date: MON, amount: 80_000, bill: false }], MON, "2026-11-30");
 const RINA = "U07QK3M2XJN", BUDI = "U05HD8R1TQA";
 
-test("reminder: mentions each person, in the given text", () => {
+test("reminder: the given text on line 1, the mentions on line 2", () => {
   assert.equal(format.reminderInThread([RINA, BUDI]),
-    `<@${RINA}> <@${BUDI}> Nothing logged today. Reply here with the amount.`);
+    `Nothing logged today. Reply here with the amount.\n<@${RINA}> <@${BUDI}>`);
 });
 
-test("reminder: with no names set, the text has no mention", () => {
+test("reminder: with no names set, the text has no mention line", () => {
   assert.equal(format.reminderInThread([]), "Nothing logged today. Reply here with the amount.");
 });
 
@@ -39,17 +39,26 @@ test("a spend logged from the channel has no 'Next time, reply in this thread' l
   assert.doesNotMatch(many, /Next time|Logged from the channel/);
 });
 
-test("'Did you mean': mentions the sender, names the line, and says how to fix it", () => {
+test("'Did you mean': line 1 says what was not logged (with the mention), line 2 the question and the fix", () => {
   assert.equal(format.didYouMeanText(RINA, [{ amount: 54, note: "yomart beli sosis" }]), [
-    `<@${RINA}> Did you mean 54.000? I did not log "54 yomart beli sosis".`,
-    `To fix it, edit your message and write "54rb".`,
+    `<@${RINA}> I did not log "54 yomart beli sosis".`,
+    `Did you mean 54.000? Edit your message to "54rb".`,
   ].join("\n"));
 });
 
-test("'Did you mean': 2 unclear lines, one question line each, one fix line", () => {
+test("'Did you mean': 2 unclear lines, one pair each, the mention only on the first line", () => {
   assert.equal(format.didYouMeanText(BUDI, [{ amount: 54, note: "yomart" }, { amount: 7, note: "" }]), [
-    `<@${BUDI}> Did you mean 54.000? I did not log "54 yomart".`,
-    `Did you mean 7.000? I did not log "7".`,
-    `To fix it, edit your message and write "54rb", "7rb".`,
+    `<@${BUDI}> I did not log "54 yomart".`,
+    `Did you mean 54.000? Edit your message to "54rb".`,
+    `I did not log "7".`,
+    `Did you mean 7.000? Edit your message to "7rb".`,
   ].join("\n"));
+});
+
+test("'Did you mean': the note is cut at 30 characters; each line is 60 characters or less as Slack shows it", () => {
+  const note = "rmh embun bakmi ade. Kentang alia. Bakmi ayah. Air putih";
+  const t = format.didYouMeanText(RINA, [{ amount: -999, note }]);
+  assert.match(t, /^<@U07QK3M2XJN> I did not log "-999 rmh embun bakmi ade\. Kentang a"\.$/m);
+  const shown = t.replaceAll(`<@${RINA}>`, "@Diani"); // a mention shows as "@Name" (the live names are Rega and Diani)
+  for (const line of shown.split("\n")) assert.ok(line.length <= 60, `${line.length}: ${line}`);
 });
