@@ -2,6 +2,17 @@
 
 Each version is a git tag. The newest is at the top.
 
+## 0.6.0 (2026-12-02)
+
+Fewer posts in the channel.
+
+- The week close posts once for each week, on Monday. Before, it posted again every day of the week. If the Monday job does not run, Tuesday closes the week, once. A new migration marks the weeks that are already closed, so the update does not post an old close again.
+- The CSV backup is a reply in the thread of the close post, with no caption.
+- The 20:00 reminder stays in the day thread and mentions each person in `CASHFLOW_USER_NAMES`: "Nothing logged today. Reply here with the amount."
+- "Did you mean 54.000?" is a reply under the sender's own message, mentions the sender and says how to fix it. The clear lines of the same message are logged. Before, one unclear line stopped the whole message.
+- No tip line in the day header, and no "Next time, reply in this thread" line.
+- Known: after a day with no log, "Tomorrow" can show too much. The bot cannot yet tell "spent 0" from "not logged yet".
+
 ## 0.5.0 (2026-11-17)
 
 - A message with 2 or more spend lines makes one entry for each line. Each line can name its own day, so a list like `indomaret senin 13rb` / `sarapan selasa 30rb` puts each spend on the right day.
