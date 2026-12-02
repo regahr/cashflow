@@ -52,8 +52,8 @@ export class Slack {
     return this.call("reactions.add", { channel, timestamp: ts, name });
   }
 
-  /** Upload a text file to a channel (files.getUploadURLExternal + completeUploadExternal). */
-  async uploadText(channel: string, filename: string, content: string, comment: string) {
+  /** Upload a text file as a reply in a thread (files.getUploadURLExternal + completeUploadExternal). No comment. */
+  async uploadText(channel: string, filename: string, content: string, threadTs?: string) {
     const bytes = new TextEncoder().encode(content);
     const form = new URLSearchParams({ filename, length: String(bytes.length) });
     const r1 = await fetch(`${this.base}/files.getUploadURLExternal`, {
@@ -66,7 +66,7 @@ export class Slack {
     await this.call("files.completeUploadExternal", {
       files: [{ id: r1.file_id, title: filename }],
       channel_id: channel,
-      initial_comment: comment,
+      thread_ts: threadTs,
     });
   }
 }

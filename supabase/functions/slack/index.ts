@@ -5,7 +5,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.1";
 import { addDays, logDate, slackTsToWibDate, wibDate, weekStart } from "../_shared/dates.ts";
 import { billsThisMonth, computeLedger, configureBudgets, status, type Entry, WEEKDAY_BUDGET, WEEKEND_BUDGET, weekToClose } from "../_shared/engine.ts";
-import { dayHeaderText, type Logged, reminderInThread, removedReply, type ReplyOptions, spendReply, spendsReply, statusText, weekCloseText } from "../_shared/format.ts";
+import { dayHeaderText, didYouMeanText, type Logged, reminderInThread, removedReply, type ReplyOptions, spendReply, spendsReply, statusText, weekCloseText } from "../_shared/format.ts";
 import { parseMessage, parseSpend, rupiah } from "../_shared/parse.ts";
 import { Slack, verifySlack } from "../_shared/slack.ts";
 
@@ -100,24 +100,27 @@ async function onNewMessage(ev: { ts: string; user: string; text: string; channe
   const day = await dayFor(ev.ts, ev.thread_ts);
   if (!day) return; // a thread that is not a day thread (for example a planning thread)
   if (day < START_DATE) return;
-  const replyIn = ev.thread_ts ?? await ensureDayThread(slackTsToWibDate(ev.ts));
-  const unclear = items.find((p) => p.needsConfirm);
-  if (unclear) {
-    await slack.post(ev.channel, `Did you mean ${rupiah(unclear.amount * 1000)}? Edit your message to fix it. I did not log it.`, replyIn);
-    return;
-  }
-  const keys = keysFor(ev.ts, items.length);
-  const rows = items.map((p, i) => ({
-    source_key: keys[i], channel: ev.channel, user_id: ev.user, spent_on: logDate(day, p, START_DATE),
+  // A line like "54 yomart" is not clear (54 or 54.000?). Log the clear lines, ask about the others under the sender's message.
+  // Each row keeps the key of its line in the whole message, so an edit that fixes the unclear line maps to the same keys.
+  const allLineKeys = keysFor(ev.ts, items.length);
+  const unclear = items.filter((p) => p.needsConfirm);
+  const rows = items.flatMap((p, i) => p.needsConfirm ? [] : [{
+    source_key: allLineKeys[i], channel: ev.channel, user_id: ev.user, spent_on: logDate(day, p, START_DATE),
     amount: p.amount, note: p.note, bill: p.bill,
-  }));
-  const { error } = await db.from("entries").insert(rows);
-  if (error?.code === "23505") return; // already logged (Slack retry)
-  if (error) throw error;
+  }]);
+  const keys = rows.map((r) => r.source_key);
+  if (rows.length > 0) {
+    const { error } = await db.from("entries").insert(rows);
+    if (error?.code === "23505") return; // already logged (Slack retry)
+    if (error) throw error;
+  }
+  if (unclear.length > 0) await slack.post(ev.channel, didYouMeanText(ev.user, unclear), ev.thread_ts ?? ev.ts);
+  if (rows.length === 0) return;
 
+  const replyIn = ev.thread_ts ?? await ensureDayThread(slackTsToWibDate(ev.ts));
   await slack.react(ev.channel, ev.ts, "white_check_mark");
   const logged = rows.map((r) => ({ amount: r.amount, note: r.note, who: who(ev.user), date: r.spent_on, bill: r.bill }));
-  const replyTs = await slack.post(ev.channel, await currentReply(logged, { fromChannel: !ev.thread_ts }), replyIn);
+  const replyTs = await slack.post(ev.channel, await currentReply(logged), replyIn);
   if (replyTs) await db.from("entries").update({ reply_ts: replyTs }).in("source_key", keys);
 }
 
@@ -231,8 +234,8 @@ async function reminder() {
   if (!(await once("reminder", t))) return;
   const thread = await ensureDayThread(t);
   if (!thread) return;
-  // reply_broadcast: the reminder also shows in the channel, so both of you get it.
-  await slack.call("chat.postMessage", { channel: CHANNEL, thread_ts: thread, reply_broadcast: true, text: reminderInThread(t) });
+  // It stays in the thread (no broadcast to the channel). The mentions notify each person, also when they do not follow the thread.
+  await slack.call("chat.postMessage", { channel: CHANNEL, thread_ts: thread, reply_broadcast: false, text: reminderInThread(Object.keys(NAMES)) });
 }
 
 /**
@@ -274,7 +277,7 @@ async function weekClose() {
   const closed = weekToClose(computeLedger(entries, START_DATE, t), t);
   if (!closed) return;
   if (!(await once("week-close", closed.weekStart))) return;
-  await slack.post(CHANNEL, weekCloseText(closed));
+  const closeTs = await slack.post(CHANNEL, weekCloseText(closed));
 
   const { data } = await db.from("entries").select("spent_on, user_id, amount, note, bill")
     .is("deleted_at", null).gte("spent_on", closed.weekStart).lte("spent_on", addDays(closed.weekStart, 6))
@@ -282,7 +285,7 @@ async function weekClose() {
   const csv = ["date,who,amount,note,bill",
     ...(data ?? []).map((r) => [r.spent_on, who(r.user_id), r.amount, `"${String(r.note).replace(/"/g, '""')}"`, r.bill].join(","))]
     .join("\n");
-  await slack.uploadText(CHANNEL, `cashflow-${closed.weekStart}.csv`, csv, "Backup of last week.");
+  await slack.uploadText(CHANNEL, `cashflow-${closed.weekStart}.csv`, csv, closeTs); // in the close post's thread
 }
 
 // ---------- router ----------

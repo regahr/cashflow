@@ -44,12 +44,12 @@ test("bill with no note still reads well", () => {
   assert.match(r.split("\n")[1], /^bill · Alex$/);
 });
 
-test("backdated and corrected entries say so on the note line; channel hint goes last", () => {
+test("backdated and corrected entries say so on the note line", () => {
   const s = st([{ date: MON, amount: 100_000 }]);
-  const r = spendReply(s, { amount: 100_000, note: "", who: "Alex", date: MON, bill: false }, 0, { corrected: true, fromChannel: true });
+  const r = spendReply(s, { amount: 100_000, note: "", who: "Alex", date: MON, bill: false }, 0, { corrected: true });
   const lines = r.split("\n");
   assert.equal(lines[1], "100.000 · Alex · for Mon 16 Nov · corrected");
-  assert.match(lines[lines.length - 1], /^_Logged from the channel/);
+  assert.match(lines[lines.length - 1], /^_Spent today/); // v0.6.0: no "Logged from the channel" hint line
 });
 
 test("a week overspend shows 'over', not '0 left'", () => {

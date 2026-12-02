@@ -7,7 +7,7 @@ import { dayIndex } from "./dates.ts";
 import { rupiah } from "./parse.ts";
 
 export interface Logged { amount: number; note: string; who: string; date: string; bill: boolean }
-export interface ReplyOptions { corrected?: boolean; fromChannel?: boolean }
+export interface ReplyOptions { corrected?: boolean }
 
 const DAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -35,8 +35,6 @@ function noteLine(l: Logged, today: string, o: ReplyOptions): string {
   return parts.join(" · ");
 }
 
-const hintLine = "_Logged from the channel. Next time, reply in this thread._";
-
 /** The reply after a spend or a bill. */
 export function spendReply(s: Status, l: Logged, bills: number, o: ReplyOptions = {}): string {
   const lines: string[] = [];
@@ -62,7 +60,6 @@ export function spendReply(s: Status, l: Logged, bills: number, o: ReplyOptions 
     lines.push(noteLine(l, s.today, o));
     lines.push(`_Spent today ${rupiah(s.spentToday)} · ${weekText(s.leftWeek)} · ${tomorrowText(s)}_`);
   }
-  if (o.fromChannel) lines.push(hintLine);
   return lines.join("\n");
 }
 
@@ -94,7 +91,6 @@ export function spendsReply(s: Status, items: Logged[], bills: number, o: ReplyO
   const ctx = [`Spent today ${rupiah(s.spentToday)}`, weekText(s.leftWeek), tomorrowText(s)];
   if (items.some((l) => l.bill)) ctx.push(`Bills this month ${rupiah(bills)}`);
   lines.push(`_${ctx.join(" · ")}_`);
-  if (o.fromChannel) lines.push(hintLine);
   return lines.join("\n");
 }
 
@@ -136,7 +132,6 @@ export function dayHeaderText(s: Status): string {
   if (s.floatingDebt > 0) extras.push(`Floating debt ${rupiah(s.floatingDebt)}`);
   const lines = [first];
   if (extras.length) lines.push(extras.join(" · "));
-  lines.push(`_Reply in this thread with your spending, like "50rb bakso"._`);
   return lines.join("\n");
 }
 
@@ -144,8 +139,21 @@ function baseOf(date: string): number {
   return BASE_BUDGETS[dayIndex(date)];
 }
 
-export function reminderInThread(today: string): string {
-  return `:bell: ${shortDate(today)}: please input your spending in this thread, or "0" for no spend.`;
+/** The 20:00 reminder, a reply in the day thread. It mentions each person, because a thread notifies only its followers. */
+export function reminderInThread(userIds: string[]): string {
+  return [...userIds.map((id) => `<@${id}>`), "Nothing logged today. Reply here with the amount."].join(" ");
+}
+
+/**
+ * The question about lines with an amount below 1.000 and no "rb" / "k". Goes under the sender's own message.
+ * The other lines of the message are logged; these are not.
+ */
+export function didYouMeanText(userId: string, unclear: { amount: number; note: string }[]): string {
+  const said = (u: { amount: number; note: string }) => [String(u.amount), u.note].filter(Boolean).join(" ");
+  const asks = unclear.map((u) => `Did you mean ${rupiah(u.amount * 1000)}? I did not log "${said(u)}".`);
+  asks[0] = `<@${userId}> ${asks[0]}`;
+  const fixes = unclear.map((u) => `"${u.amount}rb"`).join(", ");
+  return [...asks, `To fix it, edit your message and write ${fixes}.`].join("\n");
 }
 
 export function weekCloseText(w: WeekResult): string {
@@ -156,6 +164,5 @@ export function weekCloseText(w: WeekResult): string {
   if (w.carryOut > 0) lines.push(`Carries to next week ${rupiah(w.carryOut)}`);
   if (w.debtOut > 0) lines.push(`Floating debt ${rupiah(w.debtOut)}`);
   if (w.carryOut === 0 && w.debtOut === 0) lines.push(`Exactly on budget`);
-  lines.push(`_CSV backup below._`);
   return lines.join("\n");
 }
