@@ -12,6 +12,7 @@ Fewer posts in the channel.
 - "Did you mean 54.000?" is a reply under the sender's own message, mentions the sender and says how to fix it. The clear lines of the same message are logged. Before, one unclear line stopped the whole message.
 - No tip line in the day header, and no "Next time, reply in this thread" line.
 - Known: after a day with no log, "Tomorrow" can show too much. The bot cannot yet tell "spent 0" from "not logged yet".
+- Known (older than 0.6.0): if you edit a message and a line in it is still unclear, all entries of that message are removed. An edit that corrects the line logs them again.
 
 ## 0.5.0 (2026-11-17)
 
