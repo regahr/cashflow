@@ -56,3 +56,14 @@ export function shortDate(date: string): string {
   const [, m, d] = date.split("-").map(Number);
   return `${dayName(date)} ${d} ${MONTHS[m - 1]}`;
 }
+
+/**
+ * The day that CASHFLOW_TEST_TODAY gives, or null for the real clock. Only the local test uses it, and the local test
+ * always sets SLACK_API_BASE (the mock Slack). Without SLACK_API_BASE the value is ignored, with a warning to log.
+ */
+export function testDay(testToday: string | undefined, slackApiBase: string | undefined): { day: string | null; warning: string | null } {
+  if (!testToday) return { day: null, warning: null };
+  if (!slackApiBase) return { day: null, warning: "CASHFLOW_TEST_TODAY is set but SLACK_API_BASE is not: ignored, the real clock is used" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(testToday)) throw new Error(`bad CASHFLOW_TEST_TODAY ${testToday}`);
+  return { day: testToday, warning: null };
+}

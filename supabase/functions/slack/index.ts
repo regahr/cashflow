@@ -3,7 +3,7 @@
 // Plain code. No LLM.
 
 import { createClient } from "npm:@supabase/supabase-js@2.49.1";
-import { addDays, logDate, slackTsToWibDate, wibDate, weekStart } from "../_shared/dates.ts";
+import { addDays, logDate, slackTsToWibDate, testDay, wibDate, weekStart } from "../_shared/dates.ts";
 import { billsThisMonth, computeLedger, configureBudgets, status, type Entry, WEEKDAY_BUDGET, WEEKEND_BUDGET, weekToClose } from "../_shared/engine.ts";
 import { dayHeaderText, didYouMeanText, type Logged, reminderInThread, removedReply, type ReplyOptions, spendReply, spendsReply, statusText, weekCloseText } from "../_shared/format.ts";
 import { parseMessage, parseSpend, rupiah } from "../_shared/parse.ts";
@@ -30,10 +30,11 @@ const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
 const slack = new Slack(env("SLACK_BOT_TOKEN"), Deno.env.get("SLACK_API_BASE") ?? undefined); // base override is for the local test only
 
 const who = (user: string) => NAMES[user] ?? `<@${user}>`;
-// The local test sets CASHFLOW_TEST_TODAY ("YYYY-MM-DD") to run the cron jobs on a chosen day. Never set it live.
-const TEST_TODAY = Deno.env.get("CASHFLOW_TEST_TODAY");
-if (TEST_TODAY && !/^\d{4}-\d{2}-\d{2}$/.test(TEST_TODAY)) throw new Error(`bad CASHFLOW_TEST_TODAY ${TEST_TODAY}`);
-const today = () => TEST_TODAY || wibDate(Date.now());
+// The local test sets CASHFLOW_TEST_TODAY ("YYYY-MM-DD") to run the cron jobs on a chosen day.
+// It counts only with SLACK_API_BASE (the mock Slack). Live, it is ignored with one error line.
+const clock = testDay(Deno.env.get("CASHFLOW_TEST_TODAY"), Deno.env.get("SLACK_API_BASE"));
+if (clock.warning) console.error(clock.warning);
+const today = () => clock.day ?? wibDate(Date.now());
 
 // ---------- data ----------
 
