@@ -142,6 +142,18 @@ export function computeLedger(entries: Entry[], startDate: string, today: string
   return { weeks, current: weeks[weeks.length - 1], today };
 }
 
+/**
+ * The week the 00:05 job must close on `today`, or null. Pure: the caller guards it with job_runs ('week-close', weekStart).
+ * Monday closes last week. Tuesday gives the same week again, so a missed Monday still closes (the guard makes it once).
+ * Wednesday to Sunday give null, so a mid-week run posts nothing.
+ */
+export function weekToClose(ledger: Ledger, today: string): WeekResult | null {
+  if (dayIndex(today) > 1) return null;
+  const last = ledger.weeks.at(-2);
+  if (!last || !last.closed || last.weekStart !== addDays(weekStart(today), -7)) return null;
+  return last;
+}
+
 export interface Status {
   today: string;
   todayBudget: number;

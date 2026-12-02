@@ -4,7 +4,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2.49.1";
 import { addDays, logDate, slackTsToWibDate, wibDate, weekStart } from "../_shared/dates.ts";
-import { billsThisMonth, computeLedger, configureBudgets, status, type Entry, WEEKDAY_BUDGET, WEEKEND_BUDGET } from "../_shared/engine.ts";
+import { billsThisMonth, computeLedger, configureBudgets, status, type Entry, WEEKDAY_BUDGET, WEEKEND_BUDGET, weekToClose } from "../_shared/engine.ts";
 import { dayHeaderText, type Logged, reminderInThread, removedReply, type ReplyOptions, spendReply, spendsReply, statusText, weekCloseText } from "../_shared/format.ts";
 import { parseMessage, parseSpend, rupiah } from "../_shared/parse.ts";
 import { Slack, verifySlack } from "../_shared/slack.ts";
@@ -30,7 +30,10 @@ const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
 const slack = new Slack(env("SLACK_BOT_TOKEN"), Deno.env.get("SLACK_API_BASE") ?? undefined); // base override is for the local test only
 
 const who = (user: string) => NAMES[user] ?? `<@${user}>`;
-const today = () => wibDate(Date.now());
+// The local test sets CASHFLOW_TEST_TODAY ("YYYY-MM-DD") to run the cron jobs on a chosen day. Never set it live.
+const TEST_TODAY = Deno.env.get("CASHFLOW_TEST_TODAY");
+if (TEST_TODAY && !/^\d{4}-\d{2}-\d{2}$/.test(TEST_TODAY)) throw new Error(`bad CASHFLOW_TEST_TODAY ${TEST_TODAY}`);
+const today = () => TEST_TODAY || wibDate(Date.now());
 
 // ---------- data ----------
 
@@ -216,7 +219,7 @@ async function onCommand(f: URLSearchParams) {
 
 async function once(kind: string, day: string): Promise<boolean> {
   const { error } = await db.from("job_runs").insert({ kind, run_on: day });
-  return !error; // a duplicate key means it already ran today
+  return !error; // a duplicate key means it already ran for this key
 }
 
 async function reminder() {
@@ -255,7 +258,7 @@ async function rerenderDay(day: string) {
   if (head) await slack.update(CHANNEL, head.ts, dayHeaderText(status(computeLedger(rows.map(asEntry), START_DATE, day))));
 }
 
-/** 00:05 WIB each day: on Monday close last week, then post the new day's thread. */
+/** 00:05 WIB each day: close last week if it is not closed yet (Monday, or Tuesday after a missed Monday), then post the new day's thread. */
 async function dayJob() {
   const t = today();
   if (t < START_DATE) return;
@@ -264,12 +267,13 @@ async function dayJob() {
 }
 
 async function weekClose() {
-  const t = today(); // runs at 00:05 WIB; only Monday has a closed week before it
+  // Runs at 00:05 WIB every day. Every day after Sunday has a closed week before it, so the day alone does not decide:
+  // weekToClose gives a week only on Mon (and Tue, for a missed Monday), and the job_runs key is the week, not the day.
+  const t = today();
   const entries = await loadEntries();
-  const ledger = computeLedger(entries, START_DATE, t);
-  const closed = ledger.weeks.at(-2);
-  if (!closed || !closed.closed || closed.weekStart !== weekStart(addDays(t, -7))) return;
-  if (!(await once("close", t))) return;
+  const closed = weekToClose(computeLedger(entries, START_DATE, t), t);
+  if (!closed) return;
+  if (!(await once("week-close", closed.weekStart))) return;
   await slack.post(CHANNEL, weekCloseText(closed));
 
   const { data } = await db.from("entries").select("spent_on, user_id, amount, note, bill")
