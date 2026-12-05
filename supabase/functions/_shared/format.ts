@@ -7,7 +7,7 @@ import { dayIndex } from "./dates.ts";
 import { rupiah } from "./parse.ts";
 
 export interface Logged { amount: number; note: string; who: string; date: string; bill: boolean }
-export interface ReplyOptions { corrected?: boolean }
+export interface ReplyOptions { corrected?: boolean; notLogged?: number }
 
 const DAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -32,7 +32,14 @@ function noteLine(l: Logged, today: string, o: ReplyOptions): string {
   const parts = [l.note ? `${rupiah(l.amount)} ${l.note}` : rupiah(l.amount), l.who];
   if (l.date !== today) parts.push(`for ${shortDate(l.date)}`);
   if (o.corrected) parts.push("corrected");
+  notLoggedPart(parts, o);
   return parts.join(" · ");
+}
+
+/** An edit that still holds unclear lines says how many are not logged. It comes after "corrected". */
+function notLoggedPart(parts: string[], o: ReplyOptions) {
+  const n = o.notLogged ?? 0;
+  if (o.corrected && n > 0) parts.push(`${n} ${n === 1 ? "line" : "lines"} not logged`);
 }
 
 /** The reply after a spend or a bill. */
@@ -43,6 +50,7 @@ export function spendReply(s: Status, l: Logged, bills: number, o: ReplyOptions 
     const parts = [l.note || "bill", l.who];
     if (l.date !== s.today) parts.push(`for ${shortDate(l.date)}`);
     if (o.corrected) parts.push("corrected");
+    notLoggedPart(parts, o);
     lines.push(parts.join(" · "));
     lines.push(`_Not in the budget · Bills this month ${rupiah(bills)}_`);
   } else {
@@ -87,6 +95,7 @@ export function spendsReply(s: Status, items: Logged[], bills: number, o: ReplyO
   const total = items.reduce((a, l) => a + l.amount, 0);
   const tail = [`${items.length} items, ${rupiah(total)}`, items[0].who];
   if (o.corrected) tail.push("corrected");
+  notLoggedPart(tail, o);
   lines.push(tail.join(" · "));
   const ctx = [`Spent today ${rupiah(s.spentToday)}`, weekText(s.leftWeek), tomorrowText(s)];
   if (items.some((l) => l.bill)) ctx.push(`Bills this month ${rupiah(bills)}`);

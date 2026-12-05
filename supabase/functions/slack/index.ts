@@ -5,6 +5,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.1";
 import { addDays, logDate, slackTsToWibDate, testDay, wibDate, weekStart } from "../_shared/dates.ts";
 import { billsThisMonth, computeLedger, configureBudgets, status, type Entry, WEEKDAY_BUDGET, WEEKEND_BUDGET, weekToClose } from "../_shared/engine.ts";
+import { goneRowIds, rowsUnchanged, sameUnclear, unclearSigs } from "../_shared/edit.ts";
 import { dayHeaderText, didYouMeanText, type Logged, reminderInThread, removedReply, type ReplyOptions, spendReply, spendsReply, statusText, weekCloseText } from "../_shared/format.ts";
 import { parseMessage, parseSpend, rupiah } from "../_shared/parse.ts";
 import { Slack, verifySlack } from "../_shared/slack.ts";
@@ -95,7 +96,7 @@ async function dayFor(ts: string, threadTs: string | undefined): Promise<string 
 const keysFor = (ts: string, n: number) => n === 1 ? [ts] : Array.from({ length: n }, (_, i) => `${ts}#${i}`);
 const allKeys = (ts: string) => [ts, ...keysFor(ts, 50)];
 
-async function onNewMessage(ev: { ts: string; user: string; text: string; channel: string; thread_ts?: string }) {
+async function onNewMessage(ev: { ts: string; user: string; text: string; channel: string; thread_ts?: string }, askUnclear = true) {
   const items = parseMessage(ev.text ?? "", { anywhere: !!ev.thread_ts });
   if (items.length === 0) return;
   const day = await dayFor(ev.ts, ev.thread_ts);
@@ -115,7 +116,7 @@ async function onNewMessage(ev: { ts: string; user: string; text: string; channe
     if (error?.code === "23505") return; // already logged (Slack retry)
     if (error) throw error;
   }
-  if (unclear.length > 0) await slack.post(ev.channel, didYouMeanText(ev.user, unclear), ev.thread_ts ?? ev.ts);
+  if (unclear.length > 0 && askUnclear) await slack.post(ev.channel, didYouMeanText(ev.user, unclear), ev.thread_ts ?? ev.ts);
   if (rows.length === 0) return;
 
   const replyIn = ev.thread_ts ?? await ensureDayThread(slackTsToWibDate(ev.ts));
@@ -125,50 +126,61 @@ async function onNewMessage(ev: { ts: string; user: string; text: string; channe
   if (replyTs) await db.from("entries").update({ reply_ts: replyTs }).in("source_key", keys);
 }
 
-async function onEdited(ev: { channel: string; message: { ts: string; user: string; text: string; thread_ts?: string } }) {
+async function onEdited(ev: { channel: string; message: { ts: string; user: string; text: string; thread_ts?: string }; previous_message?: { text?: string } }) {
   const m = ev.message;
-  const items = parseMessage(m.text ?? "", { anywhere: !!m.thread_ts });
+  const opts = { anywhere: !!m.thread_ts };
+  const items = parseMessage(m.text ?? "", opts);
+  const unclear = items.filter((p) => p.needsConfirm);
+  // Ask again only when the unclear lines changed from the previous version. Without a previous version, ask.
+  const previous = ev.previous_message ? unclearSigs(parseMessage(ev.previous_message.text ?? "", opts)) : null;
+  const askAgain = unclear.length > 0 && !sameUnclear(previous, unclearSigs(items));
+  const ask = () => slack.post(ev.channel, didYouMeanText(m.user, unclear), m.thread_ts ?? m.ts);
+
   const { data } = await db.from("entries").select("id, source_key, reply_ts, deleted_at, spent_on, amount, note, bill, user_id")
     .in("source_key", allKeys(m.ts));
   const old = data ?? [];
   const live = old.filter((r) => !r.deleted_at);
   const replyTs = old.find((r) => r.reply_ts)?.reply_ts;
 
-  if (items.length === 0 || items.some((p) => p.needsConfirm)) {
-    if (live.length === 0) return;
-    await db.from("entries").update({ deleted_at: new Date().toISOString() }).in("id", live.map((r) => r.id));
-    const amount = live.reduce((a, r) => a + Number(r.amount), 0);
-    const note = live.length === 1 ? live[0].note : `${live.length} items`;
-    if (replyTs) await slack.update(ev.channel, replyTs, await removedText(amount, note, live[0].user_id));
+  if (items.length === 0 || unclear.length === items.length) { // nothing is logged now: no spend line, or every line is unclear
+    if (live.length > 0) {
+      await db.from("entries").update({ deleted_at: new Date().toISOString() }).in("id", live.map((r) => r.id));
+      const amount = live.reduce((a, r) => a + Number(r.amount), 0);
+      const note = live.length === 1 ? live[0].note : `${live.length} items`;
+      if (replyTs) await slack.update(ev.channel, replyTs, await removedText(amount, note, live[0].user_id));
+    }
+    if (askAgain) await ask();
     return;
   }
-  if (old.length === 0) return onNewMessage({ ts: m.ts, user: m.user, text: m.text, channel: ev.channel, thread_ts: m.thread_ts }); // was chat, now a spend
+  if (old.length === 0) return onNewMessage({ ts: m.ts, user: m.user, text: m.text, channel: ev.channel, thread_ts: m.thread_ts }, askAgain); // was chat, now a spend
 
   const day = await dayFor(m.ts, m.thread_ts);
   if (!day) return;
-  const keys = keysFor(m.ts, items.length);
-  const next = items.map((p, i) => ({ source_key: keys[i], spent_on: logDate(day, p, START_DATE), amount: p.amount, note: p.note, bill: p.bill }));
-  const sig = (r: { source_key: string; spent_on: string; amount: number | string; note: string; bill: boolean }) =>
-    [r.source_key, r.spent_on, Number(r.amount), r.note, r.bill].join("|");
-  const same = live.length === next.length && next.every((n) => live.some((r) => sig(r) === sig(n)));
-  if (same) return; // e.g. Slack marks the parent "changed" when a thread reply is added
+  // The clear lines keep the key of their line in the whole message, as in onNewMessage.
+  const lineKeys = keysFor(m.ts, items.length);
+  const next = items.flatMap((p, i) => p.needsConfirm ? [] : [{
+    source_key: lineKeys[i], spent_on: logDate(day, p, START_DATE), amount: p.amount, note: p.note, bill: p.bill,
+  }]);
+  const keys = next.map((n) => n.source_key);
+  if (!rowsUnchanged(live, next)) { // else e.g. Slack marks the parent "changed" when a thread reply is added
+    const now = new Date().toISOString();
+    const { error } = await db.from("entries").upsert(
+      next.map((n) => ({ ...n, channel: ev.channel, user_id: m.user, reply_ts: replyTs ?? null, deleted_at: null, updated_at: now })),
+      { onConflict: "source_key" },
+    );
+    if (error) throw error;
+    const gone = goneRowIds(live, keys);
+    if (gone.length) await db.from("entries").update({ deleted_at: now }).in("id", gone);
 
-  const now = new Date().toISOString();
-  const { error } = await db.from("entries").upsert(
-    next.map((n) => ({ ...n, channel: ev.channel, user_id: m.user, reply_ts: replyTs ?? null, deleted_at: null, updated_at: now })),
-    { onConflict: "source_key" },
-  );
-  if (error) throw error;
-  const gone = live.filter((r) => !keys.includes(r.source_key)).map((r) => r.id);
-  if (gone.length) await db.from("entries").update({ deleted_at: now }).in("id", gone);
-
-  const logged = next.map((n) => ({ amount: n.amount, note: n.note, who: who(m.user), date: n.spent_on, bill: n.bill }));
-  const text = await currentReply(logged, { corrected: true });
-  if (replyTs) await slack.update(ev.channel, replyTs, text);
-  else {
-    const ts = await slack.post(ev.channel, text, m.thread_ts ?? m.ts);
-    if (ts) await db.from("entries").update({ reply_ts: ts }).in("source_key", keys);
+    const logged = next.map((n) => ({ amount: n.amount, note: n.note, who: who(m.user), date: n.spent_on, bill: n.bill }));
+    const text = await currentReply(logged, { corrected: true, notLogged: unclear.length });
+    if (replyTs) await slack.update(ev.channel, replyTs, text);
+    else {
+      const ts = await slack.post(ev.channel, text, m.thread_ts ?? m.ts);
+      if (ts) await db.from("entries").update({ reply_ts: ts }).in("source_key", keys);
+    }
   }
+  if (askAgain) await ask();
 }
 
 async function onDeleted(ev: { channel: string; deleted_ts: string }) {

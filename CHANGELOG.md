@@ -2,6 +2,16 @@
 
 Each version is a git tag. The newest is at the top.
 
+## 0.6.1 (2026-12-05)
+
+A fix for an edit with an unclear line.
+
+- Before, if you edited a message and one line in it was still unclear, the bot removed all entries of that message. Now the clear lines stay logged and are updated.
+- The reply to the edit counts only the logged lines. It ends with `corrected · 1 line not logged` (or `N lines not logged`).
+- The bot asks "Did you mean" again only when the unclear lines changed from the version before the edit. An edit of a clear line does not ask again.
+- If all lines are unclear, the entries are removed and the reply says `Removed`, as before. The bot asks "Did you mean".
+- The edit code now uses a Set or a Map for its lookups, so a message with 50 lines stays fast.
+
 ## 0.6.0 (2026-12-02)
 
 Fewer posts in the channel.
@@ -12,7 +22,6 @@ Fewer posts in the channel.
 - "Did you mean 54.000?" is a reply under the sender's own message, mentions the sender and says how to fix it. The clear lines of the same message are logged. Before, one unclear line stopped the whole message.
 - No tip line in the day header, and no "Next time, reply in this thread" line.
 - Known: after a day with no log, "Tomorrow" can show too much. The bot cannot yet tell "spent 0" from "not logged yet".
-- Known (older than 0.6.0): if you edit a message and a line in it is still unclear, all entries of that message are removed. An edit that corrects the line logs them again.
 
 ## 0.5.0 (2026-11-17)
 
